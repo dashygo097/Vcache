@@ -1,3 +1,3 @@
-# chisel-utilities-lib-template
+# Vcache
 
-Chisel lib for some useful utilities.
+Chisel lib for some basic cache impls.
