@@ -1,0 +1,27 @@
+package examples
+
+import vcache._
+import vcache.blocking._
+import vutils._
+import chisel3._
+
+object SinglePortCacheExample extends App {
+  val p = CacheParams(
+    addrWidth = 32,
+    dataWidth = 32,
+    wordsPerLine = 4,
+    numSets = 64,
+    numWays = 1,
+    access = CacheAccess.ReadWrite,
+    missMode = CacheMissMode.Blocking,
+    replPolicy = vcache.repl.ReplacementPolicy.FIFO
+  )
+
+  DesignEmitter.emit(
+    gen = new BlockingCache(UInt(32.W), p),
+    filename = "single_port_cache",
+    target = SystemVerilog,
+    info = true,
+    lowering = true,
+  )
+}

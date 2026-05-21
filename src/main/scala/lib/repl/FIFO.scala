@@ -2,7 +2,7 @@ package vcache.repl
 
 import chisel3._
 
-final private[vcache] class FIFOState(numWays: Int) extends ReplPolicyState(numWays) {
+final private[vcache] class FIFOState(numWays: Int) extends ReplacementPolicyState(numWays) {
   private val pointer = RegInit(zeroWay)
 
   override def getVictim(): UInt =

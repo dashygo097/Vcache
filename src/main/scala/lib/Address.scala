@@ -3,38 +3,43 @@ package vcache
 import chisel3._
 import chisel3.util.Cat
 
-class CacheAddress(p: CacheParams) {
+final class CacheAddress(p: CacheParams) {
+  private def catParts(parts: Seq[UInt]): UInt =
+    parts.reduceLeft((a, b) => Cat(a, b))
+
   def tag(addr: UInt): UInt =
-    addr(p.addrWidth - 1, p.setIndexBits + p.wordOffsetBits + p.byteOffsetWidth)
+    addr(p.addrWidth - 1, p.setIndexWidth + p.wordOffsetWidth + p.byteOffsetWidth)
 
   def set(addr: UInt): UInt =
-    if (p.setIndexBits == 0) {
-      0.U(1.W)
+    if (p.setIndexWidth == 0) {
+      0.U(p.setWidth.W)
     } else {
-      addr(p.setIndexBits + p.wordOffsetBits + p.byteOffsetWidth - 1, p.wordOffsetBits + p.byteOffsetWidth)
+      addr(
+        p.setIndexWidth + p.wordOffsetWidth + p.byteOffsetWidth - 1,
+        p.wordOffsetWidth + p.byteOffsetWidth
+      )
     }
 
   def word(addr: UInt): UInt =
-    if (p.wordOffsetBits == 0) {
-      0.U(1.W)
+    if (p.wordOffsetWidth == 0) {
+      0.U(p.wordWidth.W)
     } else {
-      addr(p.wordOffsetBits + p.byteOffsetWidth - 1, p.byteOffsetWidth)
+      addr(p.wordOffsetWidth + p.byteOffsetWidth - 1, p.byteOffsetWidth)
     }
 
   def lineAddr(tag: UInt, set: UInt, word: UInt): UInt = {
-    val byteZero = 0.U(p.byteOffsetWidth.W)
+    val setPart =
+      if (p.setIndexWidth > 0) Seq(set(p.setIndexWidth - 1, 0)) else Seq.empty
 
-    if (p.setIndexBits > 0 && p.wordOffsetBits > 0) {
-      Cat(tag, set(p.setIndexBits - 1, 0), word(p.wordOffsetBits - 1, 0), byteZero)
-    } else if (p.setIndexBits > 0) {
-      Cat(tag, set(p.setIndexBits - 1, 0), byteZero)
-    } else if (p.wordOffsetBits > 0) {
-      Cat(tag, word(p.wordOffsetBits - 1, 0), byteZero)
-    } else {
-      Cat(tag, byteZero)
-    }
+    val wordPart =
+      if (p.wordOffsetWidth > 0) Seq(word(p.wordOffsetWidth - 1, 0)) else Seq.empty
+
+    val bytePart =
+      if (p.byteOffsetWidth > 0) Seq(0.U(p.byteOffsetWidth.W)) else Seq.empty
+
+    catParts(Seq(tag) ++ setPart ++ wordPart ++ bytePart)
   }
 
   def baseLineAddr(addr: UInt): UInt =
-    lineAddr(tag(addr), set(addr), 0.U)
+    lineAddr(tag(addr), set(addr), 0.U(p.wordWidth.W))
 }

@@ -3,7 +3,7 @@ package vcache.repl
 import chisel3._
 import chisel3.util.random.LFSR
 
-final private[vcache] class RandomState(numWays: Int) extends ReplPolicyState(numWays) {
+final private[vcache] class RandomState(numWays: Int) extends ReplacementPolicyState(numWays) {
   private val lfsrWidth = wayWidth.max(4)
   private val lfsr      = LFSR(lfsrWidth)
 

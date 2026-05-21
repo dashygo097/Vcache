@@ -1,6 +1,6 @@
 package vcache
 
-import vcache.repl.ReplPolicy
+import vcache.repl.ReplacementPolicy
 import chisel3.util.log2Ceil
 
 sealed trait CacheAccess {
@@ -32,9 +32,7 @@ final case class CacheParams(
   numWays: Int,
   access: CacheAccess,
   missMode: CacheMissMode,
-  replPolicy: ReplPolicy,
-  numReqPorts: Int = 1,
-  numRespPorts: Int = 1,
+  replPolicy: ReplacementPolicy,
   sourceWidth: Int = 1
 ) {
   require(addrWidth > 0)
@@ -43,18 +41,19 @@ final case class CacheParams(
   require(wordsPerLine >= 1)
   require(numSets >= 1)
   require(numWays >= 1)
-  require(numReqPorts >= 1)
-  require(numRespPorts >= 1)
   require(sourceWidth >= 1)
 
-  val dataBytes: Int       = dataWidth / 8
-  val lineWidth: Int       = dataWidth * wordsPerLine
-  val lineBytes: Int       = dataBytes * wordsPerLine
-  val byteOffsetWidth: Int = log2Ceil(dataBytes)
-  val wordOffsetBits: Int  = log2Ceil(wordsPerLine)
-  val setIndexBits: Int    = log2Ceil(numSets)
-  val wayBits: Int         = log2Ceil(numWays).max(1)
-  val tagWidth: Int        = addrWidth - setIndexBits - wordOffsetBits - byteOffsetWidth
+  def dataBytes: Int       = dataWidth / 8
+  def lineWidth: Int       = dataWidth * wordsPerLine
+  def lineBytes: Int       = dataBytes * wordsPerLine
+  def byteOffsetWidth: Int = log2Ceil(dataBytes)
+  def wordOffsetWidth: Int = log2Ceil(wordsPerLine)
+  def setIndexWidth: Int   = log2Ceil(numSets)
+  def wayWidth: Int        = log2Ceil(numWays).max(1)
+  def wordWidth: Int       = wordOffsetWidth.max(1)
+  def setWidth: Int        = setIndexWidth.max(1)
+  def tagWidth: Int        =
+    addrWidth - setIndexWidth - wordOffsetWidth - byteOffsetWidth
 
   require(tagWidth > 0)
 
@@ -76,6 +75,8 @@ final case class CacheParams(
   def nonBlocking: CacheParams =
     copy(missMode = CacheMissMode.NonBlocking)
 
-  def withPorts(reqPorts: Int, respPorts: Int, sourceBits: Int): CacheParams =
-    copy(numReqPorts = reqPorts, numRespPorts = respPorts, sourceWidth = sourceBits)
+  def withSourceWidth(width: Int): CacheParams = {
+    require(width >= 1)
+    copy(sourceWidth = width)
+  }
 }

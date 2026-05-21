@@ -3,60 +3,60 @@ package vcache.repl
 import chisel3._
 import chisel3.util.{ PriorityEncoder, log2Ceil }
 
-sealed trait ReplPolicy {
+sealed trait ReplacementPolicy {
   def desiredName: String
   def aliases: Seq[String] = Seq(desiredName)
 
-  private[vcache] def makeState(numWays: Int): ReplPolicyState
+  private[vcache] def makeState(numWays: Int): ReplacementPolicyState
 
-  final def build(numWays: Int): ReplPolicyState = {
+  final def build(numWays: Int): ReplacementPolicyState = {
     require(numWays >= 1, s"$desiredName replacement policy requires numWays >= 1")
     makeState(numWays)
   }
 }
 
-object ReplPolicy {
-  case object Random extends ReplPolicy {
+object ReplacementPolicy {
+  case object Random extends ReplacementPolicy {
     override def desiredName: String  = "random"
     override def aliases: Seq[String] = Seq("random", "rand")
 
-    override private[vcache] def makeState(numWays: Int): ReplPolicyState =
+    override private[vcache] def makeState(numWays: Int): ReplacementPolicyState =
       new RandomState(numWays)
   }
 
-  case object FIFO extends ReplPolicy {
+  case object FIFO extends ReplacementPolicy {
     override def desiredName: String = "fifo"
 
-    override private[vcache] def makeState(numWays: Int): ReplPolicyState =
+    override private[vcache] def makeState(numWays: Int): ReplacementPolicyState =
       new FIFOState(numWays)
   }
 
-  case object LFU extends ReplPolicy {
+  case object LFU extends ReplacementPolicy {
     override def desiredName: String = "lfu"
 
-    override private[vcache] def makeState(numWays: Int): ReplPolicyState =
+    override private[vcache] def makeState(numWays: Int): ReplacementPolicyState =
       new LFUState(numWays)
   }
 
-  case object LRU extends ReplPolicy {
+  case object LRU extends ReplacementPolicy {
     override def desiredName: String = "lru"
 
-    override private[vcache] def makeState(numWays: Int): ReplPolicyState =
+    override private[vcache] def makeState(numWays: Int): ReplacementPolicyState =
       new LRUState(numWays)
   }
 
-  case object PseudoLRU extends ReplPolicy {
+  case object PseudoLRU extends ReplacementPolicy {
     override def desiredName: String  = "plru"
     override def aliases: Seq[String] = Seq("plru", "pseudo_lru", "pseudolru")
 
-    override private[vcache] def makeState(numWays: Int): ReplPolicyState =
+    override private[vcache] def makeState(numWays: Int): ReplacementPolicyState =
       new PseudoLRUState(numWays)
   }
 
-  def available: Seq[ReplPolicy] =
+  def available: Seq[ReplacementPolicy] =
     Seq(Random, FIFO, LFU, LRU, PseudoLRU)
 
-  def fromString(name: String): Option[ReplPolicy] = {
+  def fromString(name: String): Option[ReplacementPolicy] = {
     val key = name.trim.toLowerCase
     available.find(_.aliases.exists(_ == key))
   }
@@ -65,7 +65,7 @@ object ReplPolicy {
     available.map(_.desiredName)
 }
 
-abstract class ReplPolicyState(val numWays: Int) {
+abstract class ReplacementPolicyState(val numWays: Int) {
   final protected val wayWidth: Int = log2Ceil(numWays).max(1)
 
   def getVictim(): UInt

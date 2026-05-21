@@ -6,6 +6,7 @@ ThisBuild / publishTo    := Some(
 )
 
 val chiselVersion = "7.0.0"
+val vutilsVersion = "0.1.0"
 
 ThisBuild / scalacOptions ++= Seq(
   "-language:reflectiveCalls",
@@ -22,6 +23,7 @@ lazy val root = (project in file("."))
     name := "vcache",
     libraryDependencies ++= Seq(
       "org.chipsalliance" %% "chisel" % chiselVersion,
+      "risc.framework"    %% "vutils" % vutilsVersion,
     ),
     addCompilerPlugin(
       "org.chipsalliance" % "chisel-plugin" % chiselVersion cross CrossVersion.full

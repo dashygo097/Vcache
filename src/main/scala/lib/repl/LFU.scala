@@ -2,7 +2,7 @@ package vcache.repl
 
 import chisel3._
 
-final private[vcache] class LFUState(numWays: Int) extends ReplPolicyState(numWays) {
+final private[vcache] class LFUState(numWays: Int) extends ReplacementPolicyState(numWays) {
   private val countWidth = 8
   private val maxCount   = ((BigInt(1) << countWidth) - 1).U(countWidth.W)
   private val counts     = RegInit(VecInit(Seq.fill(numWays)(0.U(countWidth.W))))

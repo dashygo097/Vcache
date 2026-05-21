@@ -1,7 +1,7 @@
 package vcache
 
 import chisel3._
-import chisel3.util.Cat
+import chisel3.util.{ Cat, Fill }
 
 final class CacheLineOps[T <: Data](gen: T, p: CacheParams) {
   def zeroWord: T =
@@ -9,6 +9,15 @@ final class CacheLineOps[T <: Data](gen: T, p: CacheParams) {
 
   def zeroLine: UInt =
     0.U(p.lineWidth.W)
+
+  def fullStrb: UInt =
+    Fill(p.dataBytes, 1.U(1.W))
+
+  def lastWord: UInt =
+    (p.wordsPerLine - 1).U(p.wordWidth.W)
+
+  def wrapWord(value: UInt): UInt =
+    Mux(value === lastWord, 0.U(p.wordWidth.W), value + 1.U)
 
   def extractWord(line: UInt, wordOffset: UInt): T = {
     val words = VecInit((0 until p.wordsPerLine).map { i =>
