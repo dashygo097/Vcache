@@ -3,7 +3,7 @@ package vcache.repl
 import chisel3._
 import chisel3.util.{ log2Ceil, Cat }
 
-final private[vcache] class LRUState(numWays: Int) extends ReplacementPolicyState(numWays) {
+final private[vcache] class LRUState(numWays: Int) extends ReplPolicyState(numWays) {
   private val ageWidth = log2Ceil(numWays + 1).max(1)
   private val ages     = RegInit(VecInit(Seq.tabulate(numWays)(i => i.U(ageWidth.W))))
 

@@ -1,6 +1,6 @@
 package vcache
 
-import vcache.repl.ReplacementPolicy
+import vcache.repl.ReplPolicy
 import chisel3.util.log2Ceil
 
 sealed trait CacheAccess {
@@ -32,7 +32,7 @@ final case class CacheParams(
   numWays: Int,
   access: CacheAccess,
   missMode: CacheMissMode,
-  replPolicy: ReplacementPolicy,
+  replPolicy: ReplPolicy,
   sourceWidth: Int = 1
 ) {
   require(addrWidth > 0)

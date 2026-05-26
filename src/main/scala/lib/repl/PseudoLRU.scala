@@ -3,7 +3,7 @@ package vcache.repl
 import chisel3._
 import chisel3.util.UIntToOH
 
-final private[vcache] class PseudoLRUState(numWays: Int) extends ReplacementPolicyState(numWays) {
+final private[vcache] class PseudoLRUState(numWays: Int) extends ReplPolicyState(numWays) {
   private val used = RegInit(VecInit(Seq.fill(numWays)(false.B)))
 
   override def getVictim(): UInt =

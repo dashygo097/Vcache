@@ -14,7 +14,7 @@ object SinglePortReadOnlyNonBlockingCacheExample extends App {
     numWays = 1,
     access = CacheAccess.ReadOnly,
     missMode = CacheMissMode.NonBlocking,
-    replPolicy = vcache.repl.ReplacementPolicy.FIFO
+    replPolicy = vcache.repl.ReplPolicy.FIFO
   )
 
   DesignEmitter.emit(
