@@ -14,13 +14,12 @@ class ReadOnlyBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   private val core = Module(new BlockingCache(gen, cacheParams))
 
-  core.upper.req.valid       := upper.req.valid
-  core.upper.req.bits.cmd    := CacheCommand.Read
-  core.upper.req.bits.addr   := upper.req.bits.addr
-  core.upper.req.bits.data   := 0.U.asTypeOf(gen)
-  core.upper.req.bits.strb   := 0.U
-  core.upper.req.bits.source := upper.req.bits.source
-  upper.req.ready            := core.upper.req.ready
+  core.upper.req.valid     := upper.req.valid
+  core.upper.req.bits.cmd  := CacheCommand.Read
+  core.upper.req.bits.addr := upper.req.bits.addr
+  core.upper.req.bits.data := 0.U.asTypeOf(gen)
+  core.upper.req.bits.strb := 0.U
+  upper.req.ready          := core.upper.req.ready
 
   upper.resp.valid      := core.upper.resp.valid
   upper.resp.bits       := core.upper.resp.bits

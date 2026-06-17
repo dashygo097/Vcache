@@ -2,6 +2,7 @@ package examples
 
 import vcache._
 import vcache.blocking._
+import vcache.repl._
 import vutils._
 import chisel3._
 
@@ -14,7 +15,7 @@ object SinglePortCacheExample extends App {
     numWays = 1,
     access = CacheAccess.ReadWrite,
     missMode = CacheMissMode.Blocking,
-    replPolicy = vcache.repl.ReplPolicy.FIFO
+    replPolicy = ReplPolicy.FIFO
   )
 
   DesignEmitter.emit(

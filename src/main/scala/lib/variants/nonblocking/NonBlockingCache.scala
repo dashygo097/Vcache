@@ -315,19 +315,17 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val waitRespFire =
     waitRespValid && upper.resp.ready
 
-  upper.resp.valid       := waitRespValid || (!waitValid && s1RespValid)
-  upper.resp.bits.data   := Mux(waitRespValid, waitRespData, s1RespData)
-  upper.resp.bits.source := Mux(waitRespValid, waitReq.source, s1Req.source)
-  upper.resp.bits.hit    := Mux(waitRespValid, waitHit, s1RespHit)
-  upper.resp.bits.last   := true.B
+  upper.resp.valid     := waitRespValid || (!waitValid && s1RespValid)
+  upper.resp.bits.data := Mux(waitRespValid, waitRespData, s1RespData)
+  upper.resp.bits.hit  := Mux(waitRespValid, waitHit, s1RespHit)
+  upper.resp.bits.last := true.B
 
-  lower.req.valid       := false.B
-  lower.req.bits.cmd    := CacheCommand.Read
-  lower.req.bits.addr   := 0.U
-  lower.req.bits.data   := 0.U.asTypeOf(gen)
-  lower.req.bits.strb   := 0.U
-  lower.req.bits.source := 0.U
-  lower.resp.ready      := lowerRespReady
+  lower.req.valid     := false.B
+  lower.req.bits.cmd  := CacheCommand.Read
+  lower.req.bits.addr := 0.U
+  lower.req.bits.data := 0.U.asTypeOf(gen)
+  lower.req.bits.strb := 0.U
+  lower.resp.ready    := lowerRespReady
 
   private val launchValid =
     replayValid || reqPipe.io.deq.valid
@@ -566,12 +564,11 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   switch(mshrState) {
     is(NonBlockingMshrState.Writeback) {
-      lower.req.valid       := !wbDoneSending
-      lower.req.bits.cmd    := CacheCommand.Write
-      lower.req.bits.addr   := addr.lineAddr(mshrVictimTag, mshrSet, reqOffset)
-      lower.req.bits.data   := wbData(reqOffset)
-      lower.req.bits.strb   := line.fullStrb
-      lower.req.bits.source := 0.U
+      lower.req.valid     := !wbDoneSending
+      lower.req.bits.cmd  := CacheCommand.Write
+      lower.req.bits.addr := addr.lineAddr(mshrVictimTag, mshrSet, reqOffset)
+      lower.req.bits.data := wbData(reqOffset)
+      lower.req.bits.strb := line.fullStrb
 
       when(lower.req.fire) {
         when(reqOffset === line.lastWord) {
@@ -589,12 +586,11 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     }
 
     is(NonBlockingMshrState.Fill) {
-      lower.req.valid       := !mshrReqSent
-      lower.req.bits.cmd    := CacheCommand.Read
-      lower.req.bits.addr   := addr.lineAddr(mshrTag, mshrSet, mshrCw)
-      lower.req.bits.data   := 0.U.asTypeOf(gen)
-      lower.req.bits.strb   := 0.U
-      lower.req.bits.source := 0.U
+      lower.req.valid     := !mshrReqSent
+      lower.req.bits.cmd  := CacheCommand.Read
+      lower.req.bits.addr := addr.lineAddr(mshrTag, mshrSet, mshrCw)
+      lower.req.bits.data := 0.U.asTypeOf(gen)
+      lower.req.bits.strb := 0.U
 
       when(lower.req.fire) {
         mshrReqSent := true.B

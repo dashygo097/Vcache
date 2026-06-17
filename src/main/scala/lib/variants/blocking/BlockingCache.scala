@@ -24,14 +24,13 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   private val state = RegInit(BlockingCacheState.Idle)
 
-  private val reqAddr   = RegInit(0.U(p.addrWidth.W))
-  private val reqData   = RegInit(0.U.asTypeOf(gen))
-  private val reqStrb   = RegInit(0.U(p.dataBytes.W))
-  private val reqCmd    = RegInit(CacheCommand.Read)
-  private val reqSource = RegInit(0.U(p.sourceWidth.W))
-  private val reqTag    = RegInit(0.U(p.tagWidth.W))
-  private val reqSet    = RegInit(0.U(p.setWidth.W))
-  private val reqWord   = RegInit(0.U(p.wordWidth.W))
+  private val reqAddr = RegInit(0.U(p.addrWidth.W))
+  private val reqData = RegInit(0.U.asTypeOf(gen))
+  private val reqStrb = RegInit(0.U(p.dataBytes.W))
+  private val reqCmd  = RegInit(CacheCommand.Read)
+  private val reqTag  = RegInit(0.U(p.tagWidth.W))
+  private val reqSet  = RegInit(0.U(p.setWidth.W))
+  private val reqWord = RegInit(0.U(p.wordWidth.W))
 
   private val selectedWay  = RegInit(0.U(p.wayWidth.W))
   private val selectedData = RegInit(0.U(p.lineWidth.W))
@@ -47,9 +46,8 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val fillValid     = RegInit(VecInit(Seq.fill(p.wordsPerLine)(false.B)))
   private val fillData      = RegInit(VecInit(Seq.fill(p.wordsPerLine)(0.U.asTypeOf(gen))))
 
-  private val respData   = RegInit(0.U.asTypeOf(gen))
-  private val respSource = RegInit(0.U(p.sourceWidth.W))
-  private val respHit    = RegInit(false.B)
+  private val respData = RegInit(0.U.asTypeOf(gen))
+  private val respHit  = RegInit(false.B)
 
   private def priorityWay(bits: Seq[Bool]): UInt = {
     require(bits.length == p.numWays)
@@ -107,20 +105,18 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   store.io.replUpdateWay   := replUpdateWay
   store.io.replUpdateHit   := replUpdateHit
 
-  upper.req.ready        := false.B
-  upper.resp.valid       := false.B
-  upper.resp.bits.data   := 0.U.asTypeOf(gen)
-  upper.resp.bits.hit    := false.B
-  upper.resp.bits.last   := true.B
-  upper.resp.bits.source := reqSource
+  upper.req.ready      := false.B
+  upper.resp.valid     := false.B
+  upper.resp.bits.data := 0.U.asTypeOf(gen)
+  upper.resp.bits.hit  := false.B
+  upper.resp.bits.last := true.B
 
-  lower.req.valid       := false.B
-  lower.req.bits.cmd    := CacheCommand.Read
-  lower.req.bits.addr   := 0.U
-  lower.req.bits.data   := 0.U.asTypeOf(gen)
-  lower.req.bits.strb   := 0.U
-  lower.req.bits.source := 0.U
-  lower.resp.ready      := false.B
+  lower.req.valid     := false.B
+  lower.req.bits.cmd  := CacheCommand.Read
+  lower.req.bits.addr := 0.U
+  lower.req.bits.data := 0.U.asTypeOf(gen)
+  lower.req.bits.strb := 0.U
+  lower.resp.ready    := false.B
 
   private val lookupHit = selectedMeta.valid && selectedMeta.tag === reqTag
 
@@ -171,14 +167,13 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
       val chosenWay  = Mux(hasHit, hitWay, victimWay)
 
       when(upper.req.fire) {
-        reqAddr   := upper.req.bits.addr
-        reqData   := upper.req.bits.data
-        reqStrb   := upper.req.bits.strb
-        reqCmd    := upper.req.bits.cmd
-        reqSource := upper.req.bits.source
-        reqTag    := incomingTag
-        reqSet    := incomingSet
-        reqWord   := incomingWord
+        reqAddr := upper.req.bits.addr
+        reqData := upper.req.bits.data
+        reqStrb := upper.req.bits.strb
+        reqCmd  := upper.req.bits.cmd
+        reqTag  := incomingTag
+        reqSet  := incomingSet
+        reqWord := incomingWord
 
         selectedWay  := chosenWay
         selectedData := store.io.wayData(chosenWay)
@@ -190,11 +185,10 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
     is(BlockingCacheState.Lookup) {
       when(lookupHit) {
-        upper.resp.valid       := true.B
-        upper.resp.bits.source := reqSource
-        upper.resp.bits.hit    := true.B
-        upper.resp.bits.last   := true.B
-        upper.resp.bits.data   := Mux(
+        upper.resp.valid     := true.B
+        upper.resp.bits.hit  := true.B
+        upper.resp.bits.last := true.B
+        upper.resp.bits.data := Mux(
           reqCmd === CacheCommand.Read,
           line.extractWord(selectedData, reqWord),
           0.U.asTypeOf(gen)
@@ -240,12 +234,11 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     }
 
     is(BlockingCacheState.Writeback) {
-      lower.req.valid       := !wbDoneSending
-      lower.req.bits.cmd    := CacheCommand.Write
-      lower.req.bits.addr   := addr.lineAddr(wbTag, reqSet, wbOffset)
-      lower.req.bits.data   := line.extractWord(wbLine, wbOffset)
-      lower.req.bits.strb   := line.fullStrb
-      lower.req.bits.source := 0.U
+      lower.req.valid     := !wbDoneSending
+      lower.req.bits.cmd  := CacheCommand.Write
+      lower.req.bits.addr := addr.lineAddr(wbTag, reqSet, wbOffset)
+      lower.req.bits.data := line.extractWord(wbLine, wbOffset)
+      lower.req.bits.strb := line.fullStrb
 
       lower.resp.ready := true.B
 
@@ -267,12 +260,11 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     }
 
     is(BlockingCacheState.Refill) {
-      lower.req.valid       := !refillReqSent
-      lower.req.bits.cmd    := CacheCommand.Read
-      lower.req.bits.addr   := addr.lineAddr(reqTag, reqSet, reqWord)
-      lower.req.bits.data   := 0.U.asTypeOf(gen)
-      lower.req.bits.strb   := 0.U
-      lower.req.bits.source := 0.U
+      lower.req.valid     := !refillReqSent
+      lower.req.bits.cmd  := CacheCommand.Read
+      lower.req.bits.addr := addr.lineAddr(reqTag, reqSet, reqWord)
+      lower.req.bits.data := 0.U.asTypeOf(gen)
+      lower.req.bits.strb := 0.U
 
       lower.resp.ready := true.B
 
@@ -302,8 +294,7 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
             0.U.asTypeOf(gen)
           )
 
-          respSource := reqSource
-          respHit    := false.B
+          respHit := false.B
 
           state := BlockingCacheState.Respond
         }
@@ -311,11 +302,10 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     }
 
     is(BlockingCacheState.Respond) {
-      upper.resp.valid       := true.B
-      upper.resp.bits.data   := respData
-      upper.resp.bits.source := respSource
-      upper.resp.bits.hit    := respHit
-      upper.resp.bits.last   := true.B
+      upper.resp.valid     := true.B
+      upper.resp.bits.data := respData
+      upper.resp.bits.hit  := respHit
+      upper.resp.bits.last := true.B
 
       when(upper.resp.fire) {
         state := BlockingCacheState.Idle

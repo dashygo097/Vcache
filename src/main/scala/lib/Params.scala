@@ -33,7 +33,6 @@ final case class CacheParams(
   access: CacheAccess,
   missMode: CacheMissMode,
   replPolicy: ReplPolicy,
-  sourceWidth: Int = 1
 ) {
   require(addrWidth > 0)
   require(dataWidth > 0)
@@ -41,7 +40,6 @@ final case class CacheParams(
   require(wordsPerLine >= 1)
   require(numSets >= 1)
   require(numWays >= 1)
-  require(sourceWidth >= 1)
 
   def dataBytes: Int       = dataWidth / 8
   def lineWidth: Int       = dataWidth * wordsPerLine
@@ -74,9 +72,4 @@ final case class CacheParams(
 
   def nonBlocking: CacheParams =
     copy(missMode = CacheMissMode.NonBlocking)
-
-  def withSourceWidth(width: Int): CacheParams = {
-    require(width >= 1)
-    copy(sourceWidth = width)
-  }
 }
