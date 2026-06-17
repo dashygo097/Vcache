@@ -19,8 +19,8 @@ object SinglePortReadOnlyNonBlockingCacheExample extends App {
   )
 
   DesignEmitter.emit(
-    gen = new ReadOnlyNonBlockingCache(UInt(32.W), p),
-    filename = "single_port_read_only_nonblocking_cache",
+    gen = new NonBlockingReadOnlyCache(UInt(32.W), p),
+    filename = "single_port_nonblocking_read_only_cache",
     target = SystemVerilog,
     info = true,
     lowering = true,

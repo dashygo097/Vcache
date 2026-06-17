@@ -19,7 +19,7 @@ object SinglePortReadOnlyCacheExample extends App {
   )
 
   DesignEmitter.emit(
-    gen = new ReadOnlyBlockingCache(UInt(32.W), p),
+    gen = new BlockingReadOnlyCache(UInt(32.W), p),
     filename = "single_port_read_only_cache",
     target = SystemVerilog,
     info = true,
