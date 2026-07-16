@@ -59,6 +59,8 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val s1VictimWay = RegInit(0.U(p.wayWidth.W))
   private val s1WayData   = Reg(Vec(p.numWays, UInt(p.lineWidth.W)))
   private val s1WayMeta   = Reg(Vec(p.numWays, new CacheMeta(p)))
+  private val s1CacheHit  = RegInit(false.B)
+  private val s1HitWay    = RegInit(0.U(p.wayWidth.W))
 
   private val waitValid     = RegInit(false.B)
   private val waitReq       = RegInit(0.U.asTypeOf(new CacheReq(gen, p)))
@@ -186,6 +188,10 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     )
   }
 
+  private val s0HitBits = (0 until p.numWays).map { way =>
+    s0WayMeta(way).valid && s0WayMeta(way).tag === launchTag
+  }
+
   private val s0InvalidBits = (0 until p.numWays).map { way =>
     !s0WayMeta(way).valid
   }
@@ -194,12 +200,6 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val s0InvalidWay = priorityWay(s0InvalidBits)
   private val s0VictimWay  = Mux(s0HasInvalid, s0InvalidWay, store.io.victimWay)
 
-  private val s1HitBits = (0 until p.numWays).map { way =>
-    s1WayMeta(way).valid && s1WayMeta(way).tag === s1Tag
-  }
-
-  private val s1CacheHit       = s1HitBits.reduce(_ || _)
-  private val s1HitWay         = priorityWay(s1HitBits)
   private val s1SelectedWay    = Mux(s1CacheHit, s1HitWay, s1VictimWay)
   private val s1HitLineData    = s1WayData(s1HitWay)
   private val s1VictimLineData = s1WayData(s1VictimWay)
@@ -497,6 +497,8 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     s1VictimWay := s0VictimWay
     s1WayData   := s0WayData
     s1WayMeta   := s0WayMeta
+    s1CacheHit  := s0HitBits.reduce(_ || _)
+    s1HitWay    := priorityWay(s0HitBits)
   }
 
   when(cpuWriteToMshrValid) {
