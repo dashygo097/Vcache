@@ -21,7 +21,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
 
   private val addr  = new CacheAddress(p)
   private val line  = new CacheLineOps(gen, p)
-  private val store = Module(new CacheStore(gen, p))
+  private val store = Module(new BramReadOnlyCacheStore(gen, p))
 
   private def makeMeta(tag: UInt, valid: Bool): CacheMeta = {
     val meta = Wire(new CacheMeta(p))
@@ -58,7 +58,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val s1Set       = RegInit(0.U(p.setWidth.W))
   private val s1Word      = RegInit(0.U(p.wordWidth.W))
   private val s1VictimWay = RegInit(0.U(p.wayWidth.W))
-  private val s1WayData   = Reg(Vec(p.numWays, UInt(p.lineWidth.W)))
+  private val s1WayData   = Wire(Vec(p.numWays, UInt(p.dataWidth.W)))
   private val s1WayMeta   = Reg(Vec(p.numWays, new CacheMeta(p)))
 
   private val waitValid = RegInit(false.B)
@@ -78,11 +78,16 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val fillValid = RegInit(VecInit(Seq.fill(p.wordsPerLine)(false.B)))
   private val fillData  = RegInit(VecInit(Seq.fill(p.wordsPerLine)(0.U.asTypeOf(gen))))
 
-  private val storeWriteValid = WireDefault(false.B)
-  private val storeWriteSet   = WireDefault(0.U(p.setWidth.W))
-  private val storeWriteWay   = WireDefault(0.U(p.wayWidth.W))
-  private val storeWriteData  = WireDefault(0.U(p.lineWidth.W))
-  private val storeWriteMeta  = WireDefault(0.U.asTypeOf(new CacheMeta(p)))
+  private val storeDataWriteValid = WireDefault(false.B)
+  private val storeDataWriteSet   = WireDefault(0.U(p.setWidth.W))
+  private val storeDataWriteWord  = WireDefault(0.U(p.wordWidth.W))
+  private val storeDataWriteWay   = WireDefault(0.U(p.wayWidth.W))
+  private val storeDataWriteData  = WireDefault(0.U(p.dataWidth.W))
+
+  private val storeMetaWriteValid = WireDefault(false.B)
+  private val storeMetaWriteSet   = WireDefault(0.U(p.setWidth.W))
+  private val storeMetaWriteWay   = WireDefault(0.U(p.wayWidth.W))
+  private val storeMetaWriteMeta  = WireDefault(0.U.asTypeOf(new CacheMeta(p)))
 
   private val replUpdateValid = WireDefault(false.B)
   private val replUpdateSet   = WireDefault(0.U(p.setWidth.W))
@@ -117,13 +122,16 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val launchSet  = addr.set(launchReq.addr)
   private val launchWord = addr.word(launchReq.addr)
 
-  store.io.readSet := launchSet
+  store.io.dataWriteValid := storeDataWriteValid
+  store.io.dataWriteSet   := storeDataWriteSet
+  store.io.dataWriteWord  := storeDataWriteWord
+  store.io.dataWriteWay   := storeDataWriteWay
+  store.io.dataWriteData  := storeDataWriteData
 
-  store.io.writeValid := storeWriteValid
-  store.io.writeSet   := storeWriteSet
-  store.io.writeWay   := storeWriteWay
-  store.io.writeData  := storeWriteData
-  store.io.writeMeta  := storeWriteMeta
+  store.io.metaWriteValid := storeMetaWriteValid
+  store.io.metaWriteSet   := storeMetaWriteSet
+  store.io.metaWriteWay   := storeMetaWriteWay
+  store.io.metaWriteMeta  := storeMetaWriteMeta
 
   store.io.victimSet := launchSet
 
@@ -132,15 +140,14 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   store.io.replUpdateWay   := replUpdateWay
   store.io.replUpdateHit   := replUpdateHit
 
-  private val s0WayData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
   private val s0WayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
   for (way <- 0 until p.numWays) {
     val currentWriteForward =
-      storeWriteValid && storeWriteSet === launchSet && storeWriteWay === way.U
+      storeMetaWriteValid && storeMetaWriteSet === launchSet && storeMetaWriteWay === way.U
 
-    s0WayData(way) := Mux(currentWriteForward, storeWriteData, store.io.wayData(way))
-    s0WayMeta(way) := Mux(currentWriteForward, storeWriteMeta, store.io.wayMeta(way))
+    s1WayData(way) := store.io.wayData(way)
+    s0WayMeta(way) := Mux(currentWriteForward, storeMetaWriteMeta, store.io.wayMeta(way))
   }
 
   private val s0InvalidBits = (0 until p.numWays).map { way =>
@@ -158,7 +165,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val s1CacheHit    = s1HitBits.reduce(_ || _)
   private val s1HitWay      = priorityWay(s1HitBits)
   private val s1SelectedWay = Mux(s1CacheHit, s1HitWay, s1VictimWay)
-  private val s1HitLineData = s1WayData(s1HitWay)
+  private val s1HitWordData = s1WayData(s1HitWay)
 
   private val s1IsMshrHit =
     mshrState =/= NonBlockingReadOnlyMshrState.Idle &&
@@ -193,7 +200,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
     s1CacheRespValid || s1MshrRespValid
 
   private val s1RespData =
-    Mux(s1CacheHit, line.extractWord(s1HitLineData, s1Word), s1MshrReadWord)
+    Mux(s1CacheHit, s1HitWordData.asTypeOf(gen), s1MshrReadWord)
 
   private val s1RespHit =
     s1CacheHit || s1IsMshrHit
@@ -248,6 +255,11 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
 
   private val launchFire =
     launchValid && s1CanAcceptNew
+
+  // The word address and registered request metadata advance together.
+  store.io.readEnable := true.B
+  store.io.readSet    := Mux(launchFire, launchSet, s1Set)
+  store.io.readWord   := Mux(launchFire, launchWord, s1Word)
 
   reqPipe.io.deq.ready := launchFire && !replayValid
 
@@ -330,15 +342,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
     s1Set       := launchSet
     s1Word      := launchWord
     s1VictimWay := s0VictimWay
-    s1WayData   := s0WayData
     s1WayMeta   := s0WayMeta
-  }
-
-  private val finalLine = Wire(Vec(p.wordsPerLine, gen))
-
-  for (i <- 0 until p.wordsPerLine) {
-    val isResp = mshrFillArriving && currentRespWord === i.U
-    finalLine(i) := Mux(isResp, lower.resp.bits.data, fillData(i))
   }
 
   switch(mshrState) {
@@ -351,16 +355,21 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
       }
 
       when(mshrFillArriving) {
+        storeDataWriteValid := true.B
+        storeDataWriteSet   := mshrSet
+        storeDataWriteWord  := currentRespWord
+        storeDataWriteWay   := mshrWay
+        storeDataWriteData  := lower.resp.bits.data.asUInt
+
         fillData(reqOffset)  := lower.resp.bits.data
         fillValid(reqOffset) := true.B
         reqOffset            := line.wrapWord(reqOffset)
 
         when(lower.resp.bits.last) {
-          storeWriteValid := true.B
-          storeWriteSet   := mshrSet
-          storeWriteWay   := mshrWay
-          storeWriteData  := line.vecToLine(finalLine)
-          storeWriteMeta  := makeMeta(mshrTag, true.B)
+          storeMetaWriteValid := true.B
+          storeMetaWriteSet   := mshrSet
+          storeMetaWriteWay   := mshrWay
+          storeMetaWriteMeta  := makeMeta(mshrTag, true.B)
 
           mshrState   := NonBlockingReadOnlyMshrState.Idle
           mshrReqSent := false.B
