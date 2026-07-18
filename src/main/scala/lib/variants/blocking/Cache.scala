@@ -1,6 +1,7 @@
 package vcache.blocking
 
 import vcache._
+import vutils.buf.Buf
 import chisel3._
 import chisel3.util.{ PriorityEncoder, switch, is }
 
@@ -20,7 +21,6 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   private val addr  = new CacheAddress(p)
   private val line  = new CacheLineOps(gen, p)
-  private val store = Module(new CacheStore(gen, p))
 
   private val state = RegInit(BlockingCacheState.Idle)
 
@@ -32,9 +32,7 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val reqSet  = RegInit(0.U(p.setWidth.W))
   private val reqWord = RegInit(0.U(p.wordWidth.W))
 
-  private val selectedWay  = RegInit(0.U(p.wayWidth.W))
-  private val selectedData = RegInit(0.U(p.lineWidth.W))
-  private val selectedMeta = RegInit(0.U.asTypeOf(new CacheMeta(p)))
+  private val selectedWay = RegInit(0.U(p.wayWidth.W))
 
   private val wbLine        = RegInit(0.U(p.lineWidth.W))
   private val wbTag         = RegInit(0.U(p.tagWidth.W))
@@ -90,20 +88,59 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val replUpdateWay   = WireDefault(selectedWay)
   private val replUpdateHit   = WireDefault(false.B)
 
-  store.io.readSet := storeReadSet
+  private val storeWayData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
+  private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
-  store.io.writeValid := storeWriteValid
-  store.io.writeSet   := storeWriteSet
-  store.io.writeWay   := storeWriteWay
-  store.io.writeData  := storeWriteData
-  store.io.writeMeta  := storeWriteMeta
+  private val dataStore = Seq.fill(p.numWays) {
+    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.lineDataBackend))
+  }
 
-  store.io.victimSet := storeReadSet
+  private val metaStore = Seq.fill(p.numWays) {
+    Module(new Buf(new CacheMeta(p), p.numSets, readPorts = 1, writePorts = 1, backend = p.metaBackend))
+  }
 
-  store.io.replUpdateValid := replUpdateValid
-  store.io.replUpdateSet   := replUpdateSet
-  store.io.replUpdateWay   := replUpdateWay
-  store.io.replUpdateHit   := replUpdateHit
+  private val metaValid = RegInit(VecInit(Seq.fill(p.numWays) {
+    VecInit(Seq.fill(p.numSets)(false.B))
+  }))
+
+  private val replStates = Seq.fill(p.numSets)(p.replPolicy.build(p.numWays))
+  private val victimVec  = Wire(Vec(p.numSets, UInt(p.wayWidth.W)))
+
+  for (way <- 0 until p.numWays) {
+    dataStore(way).io.read(0).en   := true.B
+    dataStore(way).io.read(0).addr := storeReadSet
+    storeWayData(way)              := dataStore(way).io.read(0).data
+
+    metaStore(way).io.read(0).en   := true.B
+    metaStore(way).io.read(0).addr := storeReadSet
+    storeWayMeta(way)              := metaStore(way).io.read(0).data
+    storeWayMeta(way).valid := {
+      val validNow = metaValid(way)(storeReadSet)
+      if (p.metaBackend.readLatency == 0) validNow else RegNext(validNow, false.B)
+    }
+
+    dataStore(way).io.write(0).en   := storeWriteValid && storeWriteWay === way.U
+    dataStore(way).io.write(0).addr := storeWriteSet
+    dataStore(way).io.write(0).data := storeWriteData
+
+    metaStore(way).io.write(0).en   := storeWriteValid && storeWriteWay === way.U
+    metaStore(way).io.write(0).addr := storeWriteSet
+    metaStore(way).io.write(0).data := storeWriteMeta
+
+    when(storeWriteValid && storeWriteWay === way.U) {
+      metaValid(way)(storeWriteSet) := storeWriteMeta.valid
+    }
+  }
+
+  for (set <- 0 until p.numSets) {
+    victimVec(set) := replStates(set).getVictim()
+
+    when(replUpdateValid && replUpdateSet === set.U) {
+      replStates(set).update(replUpdateWay, replUpdateHit)
+    }
+  }
+
+  private val storeVictimWay = victimVec(storeReadSet)
 
   upper.req.ready      := false.B
   upper.resp.valid     := false.B
@@ -118,10 +155,26 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   lower.req.bits.strb := 0.U
   lower.resp.ready    := false.B
 
-  private val lookupHit = selectedMeta.valid && selectedMeta.tag === reqTag
+  private val lookupHitBits = (0 until p.numWays).map { way =>
+    storeWayMeta(way).valid && storeWayMeta(way).tag === reqTag
+  }
+
+  private val lookupHasHit = lookupHitBits.reduce(_ || _)
+  private val lookupHitWay = priorityWay(lookupHitBits)
+
+  private val lookupInvalidBits = (0 until p.numWays).map { way =>
+    !storeWayMeta(way).valid
+  }
+
+  private val lookupHasInvalid = lookupInvalidBits.reduce(_ || _)
+  private val lookupInvalidWay = priorityWay(lookupInvalidBits)
+  private val lookupVictimWay  = Mux(lookupHasInvalid, lookupInvalidWay, storeVictimWay)
+  private val lookupChosenWay  = Mux(lookupHasHit, lookupHitWay, lookupVictimWay)
+  private val lookupData       = storeWayData(lookupChosenWay)
+  private val lookupMeta       = storeWayMeta(lookupChosenWay)
 
   private val updatedHitLine =
-    line.updateWord(selectedData, reqWord, reqData, reqStrb)
+    line.updateWord(storeWayData(lookupHitWay), reqWord, reqData, reqStrb)
 
   private val fillLineNext = Wire(Vec(p.wordsPerLine, gen.cloneType))
 
@@ -150,22 +203,6 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
         }
       }
 
-      val hitBits = (0 until p.numWays).map { way =>
-        store.io.wayMeta(way).valid && store.io.wayMeta(way).tag === incomingTag
-      }
-
-      val hasHit = hitBits.reduce(_ || _)
-      val hitWay = priorityWay(hitBits)
-
-      val invalidBits = (0 until p.numWays).map { way =>
-        !store.io.wayMeta(way).valid
-      }
-
-      val hasInvalid = invalidBits.reduce(_ || _)
-      val invalidWay = priorityWay(invalidBits)
-      val victimWay  = Mux(hasInvalid, invalidWay, store.io.victimWay)
-      val chosenWay  = Mux(hasHit, hitWay, victimWay)
-
       when(upper.req.fire) {
         reqAddr := upper.req.bits.addr
         reqData := upper.req.bits.data
@@ -175,22 +212,18 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
         reqSet  := incomingSet
         reqWord := incomingWord
 
-        selectedWay  := chosenWay
-        selectedData := store.io.wayData(chosenWay)
-        selectedMeta := store.io.wayMeta(chosenWay)
-
         state := BlockingCacheState.Lookup
       }
     }
 
     is(BlockingCacheState.Lookup) {
-      when(lookupHit) {
+      when(lookupHasHit) {
         upper.resp.valid     := true.B
         upper.resp.bits.hit  := true.B
         upper.resp.bits.last := true.B
         upper.resp.bits.data := Mux(
           reqCmd === CacheCommand.Read,
-          line.extractWord(selectedData, reqWord),
+          line.extractWord(storeWayData(lookupHitWay), reqWord),
           0.U.asTypeOf(gen)
         )
 
@@ -198,14 +231,14 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
           when(reqCmd === CacheCommand.Write) {
             storeWriteValid := true.B
             storeWriteSet   := reqSet
-            storeWriteWay   := selectedWay
+            storeWriteWay   := lookupHitWay
             storeWriteData  := updatedHitLine
             storeWriteMeta  := makeMeta(reqTag, true.B, true.B)
           }
 
           replUpdateValid := true.B
           replUpdateSet   := reqSet
-          replUpdateWay   := selectedWay
+          replUpdateWay   := lookupHitWay
           replUpdateHit   := true.B
 
           state := BlockingCacheState.Idle
@@ -213,12 +246,14 @@ class BlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
       }.otherwise {
         replUpdateValid := true.B
         replUpdateSet   := reqSet
-        replUpdateWay   := selectedWay
+        replUpdateWay   := lookupChosenWay
         replUpdateHit   := false.B
 
-        when(selectedMeta.valid && selectedMeta.dirty) {
-          wbLine        := selectedData
-          wbTag         := selectedMeta.tag
+        selectedWay := lookupChosenWay
+
+        when(lookupMeta.valid && lookupMeta.dirty) {
+          wbLine        := lookupData
+          wbTag         := lookupMeta.tag
           wbOffset      := 0.U
           wbDoneSending := false.B
 

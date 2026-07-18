@@ -1,6 +1,7 @@
 package vcache.nonblocking
 
 import vcache._
+import vutils.buf.Buf
 import chisel3._
 import chisel3.util.{ PriorityEncoder, Queue, switch, is }
 
@@ -20,7 +21,6 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   private val addr  = new CacheAddress(p)
   private val line  = new CacheLineOps(gen, p)
-  private val store = Module(new CacheStore(gen, p))
 
   private def makeMeta(tag: UInt, valid: Bool, dirty: Bool): CacheMeta = {
     val meta = Wire(new CacheMeta(p))
@@ -56,11 +56,8 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val s1Tag       = RegInit(0.U(p.tagWidth.W))
   private val s1Set       = RegInit(0.U(p.setWidth.W))
   private val s1Word      = RegInit(0.U(p.wordWidth.W))
-  private val s1VictimWay = RegInit(0.U(p.wayWidth.W))
   private val s1WayData   = Reg(Vec(p.numWays, UInt(p.lineWidth.W)))
   private val s1WayMeta   = Reg(Vec(p.numWays, new CacheMeta(p)))
-  private val s1CacheHit  = RegInit(false.B)
-  private val s1HitWay    = RegInit(0.U(p.wayWidth.W))
 
   private val waitValid     = RegInit(false.B)
   private val waitReq       = RegInit(0.U.asTypeOf(new CacheReq(gen, p)))
@@ -150,60 +147,120 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val launchSet  = addr.set(launchReq.addr)
   private val launchWord = addr.word(launchReq.addr)
 
-  store.io.readSet := launchSet
+  private val launchFire = Wire(Bool())
 
-  store.io.writeValid := storeWriteValid
-  store.io.writeSet   := storeWriteSet
-  store.io.writeWay   := storeWriteWay
-  store.io.writeData  := storeWriteData
-  store.io.writeMeta  := storeWriteMeta
+  private val storeReadSet = Mux(launchFire, launchSet, s1Set)
+  private val dataStageSet =
+    if (p.lineDataBackend.readLatency == 0) launchSet else s1Set
+  private val metaStageSet =
+    if (p.metaBackend.readLatency == 0) launchSet else s1Set
 
-  store.io.victimSet := launchSet
+  private val storeRawData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
+  private val storeRawMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+  private val storeWayData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
+  private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
-  store.io.replUpdateValid := replUpdateValid
-  store.io.replUpdateSet   := replUpdateSet
-  store.io.replUpdateWay   := replUpdateWay
-  store.io.replUpdateHit   := replUpdateHit
+  private val dataStore = Seq.fill(p.numWays) {
+    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.lineDataBackend))
+  }
 
-  private val s0WayData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
-  private val s0WayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+  private val metaStore = Seq.fill(p.numWays) {
+    Module(new Buf(new CacheMeta(p), p.numSets, readPorts = 1, writePorts = 1, backend = p.metaBackend))
+  }
+
+  private val metaValid = RegInit(VecInit(Seq.fill(p.numWays) {
+    VecInit(Seq.fill(p.numSets)(false.B))
+  }))
+
+  private val replStates = Seq.fill(p.numSets)(p.replPolicy.build(p.numWays))
+  private val victimVec  = Wire(Vec(p.numSets, UInt(p.wayWidth.W)))
 
   for (way <- 0 until p.numWays) {
-    val currentWriteForward =
-      storeWriteValid && storeWriteSet === launchSet && storeWriteWay === way.U
+    dataStore(way).io.read(0).en   := true.B
+    dataStore(way).io.read(0).addr := storeReadSet
+    storeRawData(way)              := dataStore(way).io.read(0).data
 
-    val lastWriteForward =
-      lastWriteValid && lastWriteSet === launchSet && lastWriteWay === way.U
+    metaStore(way).io.read(0).en   := true.B
+    metaStore(way).io.read(0).addr := storeReadSet
+    storeRawMeta(way)              := metaStore(way).io.read(0).data
+    storeRawMeta(way).valid := {
+      val validNow = metaValid(way)(storeReadSet)
+      if (p.metaBackend.readLatency == 0) validNow else RegNext(validNow, false.B)
+    }
 
-    s0WayData(way) := Mux(
-      currentWriteForward,
+    dataStore(way).io.write(0).en   := storeWriteValid && storeWriteWay === way.U
+    dataStore(way).io.write(0).addr := storeWriteSet
+    dataStore(way).io.write(0).data := storeWriteData
+
+    metaStore(way).io.write(0).en   := storeWriteValid && storeWriteWay === way.U
+    metaStore(way).io.write(0).addr := storeWriteSet
+    metaStore(way).io.write(0).data := storeWriteMeta
+
+    when(storeWriteValid && storeWriteWay === way.U) {
+      metaValid(way)(storeWriteSet) := storeWriteMeta.valid
+    }
+
+    val currentDataWriteForward =
+      storeWriteValid && storeWriteSet === dataStageSet && storeWriteWay === way.U
+
+    val lastDataWriteForward =
+      lastWriteValid && lastWriteSet === dataStageSet && lastWriteWay === way.U
+
+    val currentMetaWriteForward =
+      storeWriteValid && storeWriteSet === metaStageSet && storeWriteWay === way.U
+
+    val lastMetaWriteForward =
+      lastWriteValid && lastWriteSet === metaStageSet && lastWriteWay === way.U
+
+    storeWayData(way) := Mux(
+      currentDataWriteForward,
       storeWriteData,
-      Mux(lastWriteForward, lastWriteData, store.io.wayData(way))
+      Mux(lastDataWriteForward, lastWriteData, storeRawData(way))
     )
 
-    s0WayMeta(way) := Mux(
-      currentWriteForward,
+    storeWayMeta(way) := Mux(
+      currentMetaWriteForward,
       storeWriteMeta,
-      Mux(lastWriteForward, lastWriteMeta, store.io.wayMeta(way))
+      Mux(lastMetaWriteForward, lastWriteMeta, storeRawMeta(way))
     )
   }
 
-  private val s0HitBits = (0 until p.numWays).map { way =>
-    s0WayMeta(way).valid && s0WayMeta(way).tag === launchTag
+  for (set <- 0 until p.numSets) {
+    victimVec(set) := replStates(set).getVictim()
+
+    when(replUpdateValid && replUpdateSet === set.U) {
+      replStates(set).update(replUpdateWay, replUpdateHit)
+    }
   }
 
-  private val s0InvalidBits = (0 until p.numWays).map { way =>
-    !s0WayMeta(way).valid
+  private val s1StageData = Wire(Vec(p.numWays, UInt(p.lineWidth.W)))
+  private val s1StageMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+
+  for (way <- 0 until p.numWays) {
+    s1StageData(way) :=
+      (if (p.lineDataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
+    s1StageMeta(way) :=
+      (if (p.metaBackend.readLatency == 0) s1WayMeta(way) else storeWayMeta(way))
   }
 
-  private val s0HasInvalid = s0InvalidBits.reduce(_ || _)
-  private val s0InvalidWay = priorityWay(s0InvalidBits)
-  private val s0VictimWay  = Mux(s0HasInvalid, s0InvalidWay, store.io.victimWay)
+  private val s1HitBits = (0 until p.numWays).map { way =>
+    s1StageMeta(way).valid && s1StageMeta(way).tag === s1Tag
+  }
+
+  private val s1InvalidBits = (0 until p.numWays).map { way =>
+    !s1StageMeta(way).valid
+  }
+
+  private val s1CacheHit    = s1HitBits.reduce(_ || _)
+  private val s1HitWay      = priorityWay(s1HitBits)
+  private val s1HasInvalid  = s1InvalidBits.reduce(_ || _)
+  private val s1InvalidWay  = priorityWay(s1InvalidBits)
+  private val s1VictimWay   = Mux(s1HasInvalid, s1InvalidWay, victimVec(s1Set))
 
   private val s1SelectedWay    = Mux(s1CacheHit, s1HitWay, s1VictimWay)
-  private val s1HitLineData    = s1WayData(s1HitWay)
-  private val s1VictimLineData = s1WayData(s1VictimWay)
-  private val s1VictimMeta     = s1WayMeta(s1VictimWay)
+  private val s1HitLineData    = s1StageData(s1HitWay)
+  private val s1VictimLineData = s1StageData(s1VictimWay)
+  private val s1VictimMeta     = s1StageMeta(s1VictimWay)
 
   private val s1IsMshrHit =
     mshrState =/= NonBlockingMshrState.Idle &&
@@ -333,8 +390,7 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val s1CanAcceptNew =
     !waitValid && !mshrFillCommitFire && (!s1Valid || s1RespFire)
 
-  private val launchFire =
-    launchValid && s1CanAcceptNew
+  launchFire := launchValid && s1CanAcceptNew
 
   reqPipe.io.deq.ready := launchFire && !replayValid
 
@@ -489,16 +545,19 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   }
 
   when(launchFire) {
-    s1Valid     := true.B
-    s1Req       := launchReq
-    s1Tag       := launchTag
-    s1Set       := launchSet
-    s1Word      := launchWord
-    s1VictimWay := s0VictimWay
-    s1WayData   := s0WayData
-    s1WayMeta   := s0WayMeta
-    s1CacheHit  := s0HitBits.reduce(_ || _)
-    s1HitWay    := priorityWay(s0HitBits)
+    s1Valid := true.B
+    s1Req   := launchReq
+    s1Tag   := launchTag
+    s1Set   := launchSet
+    s1Word  := launchWord
+
+    if (p.lineDataBackend.readLatency == 0) {
+      s1WayData := storeWayData
+    }
+
+    if (p.metaBackend.readLatency == 0) {
+      s1WayMeta := storeWayMeta
+    }
   }
 
   when(cpuWriteToMshrValid) {

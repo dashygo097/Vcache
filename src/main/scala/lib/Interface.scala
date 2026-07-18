@@ -3,6 +3,12 @@ package vcache
 import chisel3._
 import chisel3.util.Decoupled
 
+class CacheMeta(p: CacheParams) extends Bundle {
+  val tag   = UInt(p.tagWidth.W)
+  val valid = Bool()
+  val dirty = Bool()
+}
+
 class CacheReq[T <: Data](gen: T, p: CacheParams) extends Bundle {
   val cmd  = CacheCommand()
   val addr = UInt(p.addrWidth.W)

@@ -1,8 +1,9 @@
 package vcache.nonblocking
 
 import vcache._
+import vutils.buf.Buf
 import chisel3._
-import chisel3.util.{ PriorityEncoder, Queue, is, switch }
+import chisel3.util.{ Cat, PriorityEncoder, Queue, is, switch }
 
 object NonBlockingReadOnlyMshrState extends ChiselEnum {
   val Idle, Fill = Value
@@ -21,7 +22,6 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
 
   private val addr  = new CacheAddress(p)
   private val line  = new CacheLineOps(gen, p)
-  private val store = Module(new BramReadOnlyCacheStore(gen, p))
 
   private def makeMeta(tag: UInt, valid: Bool): CacheMeta = {
     val meta = Wire(new CacheMeta(p))
@@ -57,8 +57,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val s1Tag       = RegInit(0.U(p.tagWidth.W))
   private val s1Set       = RegInit(0.U(p.setWidth.W))
   private val s1Word      = RegInit(0.U(p.wordWidth.W))
-  private val s1VictimWay = RegInit(0.U(p.wayWidth.W))
-  private val s1WayData   = Wire(Vec(p.numWays, UInt(p.dataWidth.W)))
+  private val s1WayData   = Reg(Vec(p.numWays, UInt(p.dataWidth.W)))
   private val s1WayMeta   = Reg(Vec(p.numWays, new CacheMeta(p)))
 
   private val waitValid = RegInit(false.B)
@@ -122,50 +121,111 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val launchSet  = addr.set(launchReq.addr)
   private val launchWord = addr.word(launchReq.addr)
 
-  store.io.dataWriteValid := storeDataWriteValid
-  store.io.dataWriteSet   := storeDataWriteSet
-  store.io.dataWriteWord  := storeDataWriteWord
-  store.io.dataWriteWay   := storeDataWriteWay
-  store.io.dataWriteData  := storeDataWriteData
+  private val launchFire = Wire(Bool())
 
-  store.io.metaWriteValid := storeMetaWriteValid
-  store.io.metaWriteSet   := storeMetaWriteSet
-  store.io.metaWriteWay   := storeMetaWriteWay
-  store.io.metaWriteMeta  := storeMetaWriteMeta
+  private val depth = p.numSets * p.wordsPerLine
 
-  store.io.victimSet := launchSet
+  private def wordAddress(set: UInt, word: UInt): UInt = {
+    val fields = Seq(
+      Option.when(p.setIndexWidth > 0)(set(p.setIndexWidth - 1, 0)),
+      Option.when(p.wordOffsetWidth > 0)(word(p.wordOffsetWidth - 1, 0)),
+    ).flatten
 
-  store.io.replUpdateValid := replUpdateValid
-  store.io.replUpdateSet   := replUpdateSet
-  store.io.replUpdateWay   := replUpdateWay
-  store.io.replUpdateHit   := replUpdateHit
+    if (fields.isEmpty) 0.U else Cat(fields)
+  }
 
-  private val s0WayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+  private val readSet  = Mux(launchFire, launchSet, s1Set)
+  private val readWord = Mux(launchFire, launchWord, s1Word)
+  private val readAddr = wordAddress(readSet, readWord)
+  private val writeAddr = wordAddress(storeDataWriteSet, storeDataWriteWord)
+  private val metaStageSet =
+    if (p.metaBackend.readLatency == 0) launchSet else s1Set
+
+  private val storeRawData = Wire(Vec(p.numWays, UInt(p.dataWidth.W)))
+  private val storeRawMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+  private val storeWayData = Wire(Vec(p.numWays, UInt(p.dataWidth.W)))
+  private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+
+  private val dataStore = Seq.fill(p.numWays) {
+    Module(new Buf(UInt(p.dataWidth.W), depth, readPorts = 1, writePorts = 1, backend = p.readOnlyWordDataBackend))
+  }
+
+  private val metaStore = Seq.fill(p.numWays) {
+    Module(new Buf(new CacheMeta(p), p.numSets, readPorts = 1, writePorts = 1, backend = p.metaBackend))
+  }
+
+  private val metaValid = RegInit(VecInit(Seq.fill(p.numWays) {
+    VecInit(Seq.fill(p.numSets)(false.B))
+  }))
+
+  private val replStates = Seq.fill(p.numSets)(p.replPolicy.build(p.numWays))
+  private val victimVec  = Wire(Vec(p.numSets, UInt(p.wayWidth.W)))
 
   for (way <- 0 until p.numWays) {
+    dataStore(way).io.read(0).en   := true.B
+    dataStore(way).io.read(0).addr := readAddr
+    storeRawData(way)              := dataStore(way).io.read(0).data
+
+    metaStore(way).io.read(0).en   := true.B
+    metaStore(way).io.read(0).addr := readSet
+    storeRawMeta(way)              := metaStore(way).io.read(0).data
+    storeRawMeta(way).valid := {
+      val validNow = metaValid(way)(readSet)
+      if (p.metaBackend.readLatency == 0) validNow else RegNext(validNow, false.B)
+    }
+
+    dataStore(way).io.write(0).en   := storeDataWriteValid && storeDataWriteWay === way.U
+    dataStore(way).io.write(0).addr := writeAddr
+    dataStore(way).io.write(0).data := storeDataWriteData
+
+    metaStore(way).io.write(0).en   := storeMetaWriteValid && storeMetaWriteWay === way.U
+    metaStore(way).io.write(0).addr := storeMetaWriteSet
+    metaStore(way).io.write(0).data := storeMetaWriteMeta
+
+    when(storeMetaWriteValid && storeMetaWriteWay === way.U) {
+      metaValid(way)(storeMetaWriteSet) := storeMetaWriteMeta.valid
+    }
+
     val currentWriteForward =
-      storeMetaWriteValid && storeMetaWriteSet === launchSet && storeMetaWriteWay === way.U
+      storeMetaWriteValid && storeMetaWriteSet === metaStageSet && storeMetaWriteWay === way.U
 
-    s1WayData(way) := store.io.wayData(way)
-    s0WayMeta(way) := Mux(currentWriteForward, storeMetaWriteMeta, store.io.wayMeta(way))
+    storeWayData(way) := storeRawData(way)
+    storeWayMeta(way) := Mux(currentWriteForward, storeMetaWriteMeta, storeRawMeta(way))
   }
 
-  private val s0InvalidBits = (0 until p.numWays).map { way =>
-    !s0WayMeta(way).valid
+  for (set <- 0 until p.numSets) {
+    victimVec(set) := replStates(set).getVictim()
+
+    when(replUpdateValid && replUpdateSet === set.U) {
+      replStates(set).update(replUpdateWay, replUpdateHit)
+    }
   }
 
-  private val s0HasInvalid = s0InvalidBits.reduce(_ || _)
-  private val s0InvalidWay = priorityWay(s0InvalidBits)
-  private val s0VictimWay  = Mux(s0HasInvalid, s0InvalidWay, store.io.victimWay)
+  private val s1StageData = Wire(Vec(p.numWays, UInt(p.dataWidth.W)))
+  private val s1StageMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
+
+  for (way <- 0 until p.numWays) {
+    s1StageData(way) :=
+      (if (p.readOnlyWordDataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
+    s1StageMeta(way) :=
+      (if (p.metaBackend.readLatency == 0) s1WayMeta(way) else storeWayMeta(way))
+  }
 
   private val s1HitBits = (0 until p.numWays).map { way =>
-    s1WayMeta(way).valid && s1WayMeta(way).tag === s1Tag
+    s1StageMeta(way).valid && s1StageMeta(way).tag === s1Tag
+  }
+
+  private val s1InvalidBits = (0 until p.numWays).map { way =>
+    !s1StageMeta(way).valid
   }
 
   private val s1CacheHit    = s1HitBits.reduce(_ || _)
   private val s1HitWay      = priorityWay(s1HitBits)
+  private val s1HasInvalid  = s1InvalidBits.reduce(_ || _)
+  private val s1InvalidWay  = priorityWay(s1InvalidBits)
+  private val s1VictimWay   = Mux(s1HasInvalid, s1InvalidWay, victimVec(s1Set))
   private val s1SelectedWay = Mux(s1CacheHit, s1HitWay, s1VictimWay)
-  private val s1HitWordData = s1WayData(s1HitWay)
+  private val s1HitWordData = s1StageData(s1HitWay)
 
   private val s1IsMshrHit =
     mshrState =/= NonBlockingReadOnlyMshrState.Idle &&
@@ -253,13 +313,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val s1CanAcceptNew =
     !waitValid && !mshrFillCommitFire && (!s1Valid || s1RespFire)
 
-  private val launchFire =
-    launchValid && s1CanAcceptNew
-
-  // The word address and registered request metadata advance together.
-  store.io.readEnable := true.B
-  store.io.readSet    := Mux(launchFire, launchSet, s1Set)
-  store.io.readWord   := Mux(launchFire, launchWord, s1Word)
+  launchFire := launchValid && s1CanAcceptNew
 
   reqPipe.io.deq.ready := launchFire && !replayValid
 
@@ -336,13 +390,19 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   }
 
   when(launchFire) {
-    s1Valid     := true.B
-    s1Req       := launchReq
-    s1Tag       := launchTag
-    s1Set       := launchSet
-    s1Word      := launchWord
-    s1VictimWay := s0VictimWay
-    s1WayMeta   := s0WayMeta
+    s1Valid := true.B
+    s1Req   := launchReq
+    s1Tag   := launchTag
+    s1Set   := launchSet
+    s1Word  := launchWord
+
+    if (p.readOnlyWordDataBackend.readLatency == 0) {
+      s1WayData := storeWayData
+    }
+
+    if (p.metaBackend.readLatency == 0) {
+      s1WayMeta := storeWayMeta
+    }
   }
 
   switch(mshrState) {
