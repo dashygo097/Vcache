@@ -34,9 +34,8 @@ final case class CacheParams(
   access: CacheAccess,
   missMode: CacheMissMode,
   replPolicy: ReplPolicy,
-  lineDataBackend: BufStorageBackend = BufStorageBackend.Mem,
+  dataBackend: BufStorageBackend = BufStorageBackend.Mem,
   metaBackend: BufStorageBackend = BufStorageBackend.Reg,
-  readOnlyWordDataBackend: BufStorageBackend = BufStorageBackend.SyncMem,
 ) {
   require(addrWidth > 0)
   require(dataWidth > 0)

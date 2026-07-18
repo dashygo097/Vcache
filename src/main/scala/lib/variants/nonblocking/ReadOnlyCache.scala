@@ -147,7 +147,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
   private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
   private val dataStore = Seq.fill(p.numWays) {
-    Module(new Buf(UInt(p.dataWidth.W), depth, readPorts = 1, writePorts = 1, backend = p.readOnlyWordDataBackend))
+    Module(new Buf(UInt(p.dataWidth.W), depth, readPorts = 1, writePorts = 1, backend = p.dataBackend))
   }
 
   private val metaStore = Seq.fill(p.numWays) {
@@ -206,7 +206,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
 
   for (way <- 0 until p.numWays) {
     s1StageData(way) :=
-      (if (p.readOnlyWordDataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
+      (if (p.dataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
     s1StageMeta(way) :=
       (if (p.metaBackend.readLatency == 0) s1WayMeta(way) else storeWayMeta(way))
   }
@@ -396,7 +396,7 @@ class NonBlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module
     s1Set   := launchSet
     s1Word  := launchWord
 
-    if (p.readOnlyWordDataBackend.readLatency == 0) {
+    if (p.dataBackend.readLatency == 0) {
       s1WayData := storeWayData
     }
 

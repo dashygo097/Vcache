@@ -85,7 +85,7 @@ class BlockingReadOnlyCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
   private val dataStore = Seq.fill(p.numWays) {
-    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.lineDataBackend))
+    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.dataBackend))
   }
 
   private val metaStore = Seq.fill(p.numWays) {

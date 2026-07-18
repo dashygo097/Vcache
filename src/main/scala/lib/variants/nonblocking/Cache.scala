@@ -151,7 +151,7 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   private val storeReadSet = Mux(launchFire, launchSet, s1Set)
   private val dataStageSet =
-    if (p.lineDataBackend.readLatency == 0) launchSet else s1Set
+    if (p.dataBackend.readLatency == 0) launchSet else s1Set
   private val metaStageSet =
     if (p.metaBackend.readLatency == 0) launchSet else s1Set
 
@@ -161,7 +161,7 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
   private val storeWayMeta = Wire(Vec(p.numWays, new CacheMeta(p)))
 
   private val dataStore = Seq.fill(p.numWays) {
-    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.lineDataBackend))
+    Module(new Buf(UInt(p.lineWidth.W), p.numSets, readPorts = 1, writePorts = 1, backend = p.dataBackend))
   }
 
   private val metaStore = Seq.fill(p.numWays) {
@@ -238,7 +238,7 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
 
   for (way <- 0 until p.numWays) {
     s1StageData(way) :=
-      (if (p.lineDataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
+      (if (p.dataBackend.readLatency == 0) s1WayData(way) else storeWayData(way))
     s1StageMeta(way) :=
       (if (p.metaBackend.readLatency == 0) s1WayMeta(way) else storeWayMeta(way))
   }
@@ -551,7 +551,7 @@ class NonBlockingCache[T <: Data](gen: T, p: CacheParams) extends Module {
     s1Set   := launchSet
     s1Word  := launchWord
 
-    if (p.lineDataBackend.readLatency == 0) {
+    if (p.dataBackend.readLatency == 0) {
       s1WayData := storeWayData
     }
 
